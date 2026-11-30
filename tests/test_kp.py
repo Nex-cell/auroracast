@@ -31,3 +31,13 @@ def test_parse_skips_invalid_rows(ts, kp, status):
 def test_parse_rejects_mismatched_lists():
     with pytest.raises(ValueError):
         parse(payload(["2026-10-31T12:00:00Z"], [2.0, 3.0], ["pre"]))
+
+
+@pytest.mark.parametrize("body", [
+    {"message": "service unavailable"},                         # missing keys (the 3-4 Nov failure)
+    {"datetime": [], "Kp": [], "status": "pre"},                # wrong type
+    ["2026-10-31T12:00:00Z"],                                   # not an object
+])
+def test_parse_rejects_malformed_payload_with_clear_error(body):
+    with pytest.raises(ValueError, match="GFZ"):
+        parse(body)

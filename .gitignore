@@ -224,6 +224,11 @@ data/
 mlruns/
 mlartifacts/
 
+# Peer reviews and editorial summaries stay out of the public repo (editorial point E5, MS3)
+*_for_auroracast*.pdf
+review_*.pdf
+editorial_summary*.pdf
+
 # Windows download markers (WSL)
 *:Zone.Identifier
 
@@ -233,4 +238,8 @@ data/
 *.dump
 mlruns/
 
-
+.gitignore
+CLAUDE.md
+AGENTS.md
+.clude/
+.codex/

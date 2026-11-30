@@ -88,7 +88,7 @@ You need Docker with Compose, and Python 3.12 or newer for the tests and the not
 ```bash
 cp .env.sample .env                    # then set real values; the variables are explained in that file
 docker compose up -d --build           # starts TimescaleDB and the RTSW collector
-docker compose logs -f rtsw-collector  # expect one "upserted N rows" line per feed per hour
+docker compose logs -f rtsw-collector  # expect one "fetched N rows, M new" line per feed per hour
 ```
 
 The collector creates all database tables when it starts. NOAA's real-time feed only keeps the last ~24 h,

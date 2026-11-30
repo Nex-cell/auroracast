@@ -15,11 +15,11 @@ import time
 from datetime import datetime, timezone
 
 import psycopg
-import requests
 from psycopg.types.json import Jsonb
 
 from auroracast.config import load_config
 from auroracast.db import connect, ensure_schema
+from auroracast.ingest.http import get_json
 
 log = logging.getLogger(__name__)
 
@@ -53,25 +53,35 @@ def parse_records(records: list[dict], columns: list[str]) -> list[tuple]:
     return rows
 
 
-def fetch(url: str, timeout: float) -> list[dict]:
-    resp = requests.get(url, timeout=timeout)
-    resp.raise_for_status()
-    data = resp.json()
+def validate_payload(data) -> None:
+    """The feeds are a JSON list of record dicts; anything else (e.g. an error page) is rejected."""
     if not isinstance(data, list):
-        raise ValueError(f"unexpected payload from {url}: {type(data).__name__}")
-    return data
+        raise ValueError(f"expected a JSON list of records, got {type(data).__name__}")
 
 
-def upsert(conn: psycopg.Connection, table: str, columns: list[str], rows: list[tuple]) -> None:
+def fetch(url: str, timeout: float) -> list[dict]:
+    return get_json(url, timeout=timeout, validate=validate_payload)
+
+
+def upsert(conn: psycopg.Connection, table: str, columns: list[str], rows: list[tuple]) -> int:
+    """Upsert rows and return how many (time_tag, source) keys were new, not just refreshed."""
+    if not rows:
+        return 0
     all_cols = ["time_tag", "source", "active", *columns, "payload"]
     updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in all_cols[2:])
     sql = (
         f"INSERT INTO {table} ({', '.join(all_cols)}) VALUES ({', '.join(['%s'] * len(all_cols))}) "
         f"ON CONFLICT (time_tag, source) DO UPDATE SET {updates}, fetched_at = now()"
     )
+    # Count keys in the fetched time range before and after; the difference is the new rows.
+    count_sql = f"SELECT count(*) FROM {table} WHERE time_tag BETWEEN %s AND %s"
+    span = (min(r[0] for r in rows), max(r[0] for r in rows))
     with conn.cursor() as cur:
+        before = cur.execute(count_sql, span).fetchone()[0]
         cur.executemany(sql, rows)
+        after = cur.execute(count_sql, span).fetchone()[0]
     conn.commit()
+    return after - before
 
 
 def run_once(cfg: dict | None = None) -> dict[str, int]:
@@ -82,10 +92,10 @@ def run_once(cfg: dict | None = None) -> dict[str, int]:
         for name, (table, url_key, columns) in FEEDS.items():
             try:
                 rows = parse_records(fetch(cfg[url_key], cfg["request_timeout_seconds"]), columns)
-                upsert(conn, table, columns, rows)
-                counts[name] = len(rows)
+                new = upsert(conn, table, columns, rows)
+                counts[name] = new
                 newest = max((r[0] for r in rows), default=None)
-                log.info("%s: upserted %d rows into %s, newest %s", name, len(rows), table, newest)
+                log.info("%s: fetched %d rows, %d new in %s, newest %s", name, len(rows), new, table, newest)
             except Exception as exc:
                 conn.rollback()
                 log.exception("%s: ingest failed", name)

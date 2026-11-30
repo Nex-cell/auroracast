@@ -18,10 +18,10 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 import psycopg
-import requests
 
 from auroracast.config import load_config
 from auroracast.db import connect, ensure_schema
+from auroracast.ingest.http import get_json
 from auroracast.ingest.rtsw import parse_time_tag
 
 log = logging.getLogger(__name__)
@@ -51,19 +51,38 @@ SELECT count(*) FROM changed
 """
 
 
+REQUIRED_KEYS = ("datetime", "Kp", "status")
+
+
+def validate_payload(payload) -> None:
+    """Reject GFZ responses without the three parallel lists, naming what came back instead.
+
+    On 3-4 Nov 2026 the live poll failed with a bare KeyError: 'datetime'; this makes the cause
+    visible in the log and lets the fetch retry.
+    """
+    if not isinstance(payload, dict):
+        raise ValueError(f"GFZ response is {type(payload).__name__}, expected a JSON object")
+    missing = [k for k in REQUIRED_KEYS if k not in payload]
+    if missing:
+        raise ValueError(f"GFZ response lacks {missing}; got keys {sorted(payload)}: {str(payload)[:200]}")
+    bad_types = [k for k in REQUIRED_KEYS if not isinstance(payload[k], list)]
+    if bad_types:
+        raise ValueError(f"GFZ fields {bad_types} are not lists")
+    times, values, statuses = (payload[k] for k in REQUIRED_KEYS)
+    if not len(times) == len(values) == len(statuses):
+        raise ValueError(f"GFZ lists differ in length: {len(times)}/{len(values)}/{len(statuses)}")
+
+
 def fetch(url: str, start: datetime, end: datetime, timeout: float) -> dict:
     fmt = "%Y-%m-%dT%H:%M:%SZ"
-    resp = requests.get(url, params={"start": start.strftime(fmt), "end": end.strftime(fmt), "index": "Kp"},
-                        timeout=timeout)
-    resp.raise_for_status()
-    return resp.json()
+    params = {"start": start.strftime(fmt), "end": end.strftime(fmt), "index": "Kp"}
+    return get_json(url, params=params, timeout=timeout, validate=validate_payload)
 
 
 def parse(payload: dict) -> list[tuple[datetime, float, str]]:
     """Validate the GFZ response (parallel lists datetime / Kp / status) into rows; bad rows are skipped."""
-    times, values, statuses = payload["datetime"], payload["Kp"], payload["status"]
-    if not len(times) == len(values) == len(statuses):
-        raise ValueError(f"GFZ lists differ in length: {len(times)}/{len(values)}/{len(statuses)}")
+    validate_payload(payload)
+    times, values, statuses = (payload[k] for k in REQUIRED_KEYS)
     rows, bad = [], []
     for raw_ts, kp, status in zip(times, values, statuses):
         ts = parse_time_tag(raw_ts)
