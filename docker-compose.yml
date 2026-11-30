@@ -31,6 +31,9 @@ services:
       POSTGRES_HOST: timescaledb
       POSTGRES_PORT: "5432"
       DATABASE_URL: ""  # always write to the local DB, even if .env holds the hosted DATABASE_URL
+    volumes:
+      # MLflow model files; MLFLOW_ARTIFACT_PATH in .env may point to a host directory (writable by uid 1000).
+      - ${MLFLOW_ARTIFACT_PATH:-mlflow_artifacts}:/app/mlartifacts
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -43,3 +46,4 @@ networks:
 
 volumes:
   timescale_data:
+  mlflow_artifacts:

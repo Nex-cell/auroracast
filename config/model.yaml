@@ -1,0 +1,42 @@
+# Model and evaluation settings. Split years and rules are frozen (README, 2026-11-05).
+
+split:
+  train: [1998, 2019]
+  validation: [2020, 2023]
+  test: [2024, 2025]
+  # Rows in the last 24h before each split boundary are dropped, so lagged Kp features of the
+  # next split never repeat labels of the previous one.
+  purge_hours: 24
+
+storm_kp: 5.0
+# Decision threshold: on validation only, the highest recall with precision >= this; applied unchanged to test.
+min_precision: 0.50
+# Independent storm events: storm intervals less than this apart count as one event.
+event_gap_hours: 24
+# Resamples of whole storm events for the confidence interval of the per-event hit rate.
+bootstrap_samples: 2000
+
+seed: 42
+registered_model: auroracast-kp
+early_stopping_rounds: 100
+
+regressor:          # Kp of [t, t+3h); L1 objective because MAE is the metric
+  objective: regression_l1
+  n_estimators: 3000
+  learning_rate: 0.03
+  num_leaves: 31
+  min_child_samples: 50
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+
+classifier:         # P(Kp >= 5); storms are ~2.6 % of training intervals, hence balanced weights
+  objective: binary
+  class_weight: balanced
+  n_estimators: 3000
+  learning_rate: 0.03
+  num_leaves: 15
+  min_child_samples: 50
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8

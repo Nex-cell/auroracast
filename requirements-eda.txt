@@ -2,4 +2,4 @@
 ipykernel==7.4.0
 matplotlib==3.11.2
 nbconvert==7.17.2
-numpy==2.5.4
+mlflow==3.18.0  # full package only for "mlflow ui" on the laptop
