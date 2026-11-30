@@ -1,0 +1,21 @@
+# Feature settings shared by the history backfill (OMNI) and the live run (RTSW).
+# Window lengths and the feature list are fixed in src/auroracast/features.py, because the
+# table schema depends on them; changing them means bumping feature_version there.
+
+solar_wind:
+  # Only minutes measured at L1 before t - margin are used, to cover NOAA's publishing lag.
+  availability_margin_minutes: 5
+  # A window statistic is left empty (NaN) if its variable has data in fewer minutes than this share.
+  min_coverage: 0.5
+  # Threshold for the share of minutes with strongly southward IMF.
+  bz_south_threshold_nt: -5.0
+
+kp:
+  # Intervals before this start were not observed live (backfill, or the first live poll's 45-day
+  # lookback). For them, a fixed rule replaces kp_revisions: an interval counts as published
+  # visible_after_start_hours after it starts. Measured on the VM 2026-11-06 to 2026-11-30
+  # (199 intervals, hourly polls): every interval was first seen 1.28 h after its start; rounded up.
+  revisions_valid_from: "2026-11-01T00:00:00Z"
+  visible_after_start_hours: 1.5
+  # Kp statistics look back this far from t.
+  history_hours: 24
