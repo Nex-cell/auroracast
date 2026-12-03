@@ -209,6 +209,10 @@ full ~24 h window. GitHub disables scheduled workflows after about 60 days witho
 ## Tests
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt -c requirements.lock
 .venv/bin/pytest
 ```
+
+`requirements.lock` pins every package at the versions in the Docker image, so CI, the image and a local
+setup install the same versions. After changing `requirements.txt`, rebuild the image without `-c` and
+regenerate the lock with `docker compose run --rm -T rtsw-collector pip freeze > requirements.lock`.
