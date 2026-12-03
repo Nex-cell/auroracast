@@ -6,8 +6,9 @@ STORM_KP = 5.0
 INTERVAL = pd.Timedelta(hours=3)
 
 # Lag in Kp intervals between the persisted value and the interval being forecast.
-LAST_COMPLETED = 1  # Kp of [t-3h, t): stronger, but ignores the GFZ publication delay
-LAST_PUBLISHED = 2  # Kp of [t-6h, t-3h): assumed complete and published before t (see EDA section 3)
+LAST_COMPLETED = 1  # Kp of [t-3h, t): the frozen baseline. Live, a preliminary value for it was visible at
+                    # every issue time (VM hourly polls, Nov 2026); history uses the definitive value.
+LAST_PUBLISHED = 2  # Kp of [t-6h, t-3h): the cautious variant, reported for comparison
 
 
 def score_persistence(kp: pd.Series, lag: int, years: range | list[int] | None = None) -> dict:

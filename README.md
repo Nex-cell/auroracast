@@ -1,9 +1,25 @@
 # auroracast
 
+[![tests](https://github.com/Nex-cell/auroracast/actions/workflows/tests.yml/badge.svg)](https://github.com/Nex-cell/auroracast/actions/workflows/tests.yml)
+[![rtsw-poller](https://github.com/Nex-cell/auroracast/actions/workflows/rtsw-poller.yml/badge.svg)](https://github.com/Nex-cell/auroracast/actions/workflows/rtsw-poller.yml)
+
 ## Updates / Info for lecturers
 
 > This section is where I post updates and notes for you ahead of each milestone (MS).
 > Newest entry first; everything below it documents the project itself.
+
+### 2026-12-03 (MS3)
+
+- The shared feature module `src/auroracast/features.py` computes features for history (OMNI) and live data
+  (RTSW) with the same code. It includes the tested function `kp_known_at`, which says which Kp was published
+  before `t`. Features for 1998-2026 are in the `features` table on the VM and are refreshed hourly.
+- Training (`src/auroracast/training.py`) runs on the VM, which is the system of record. It logs to MLflow
+  and registers a champion. It is compared against both persistence variants on validation (2020-2023);
+  the test years were scored once at the end (`src/auroracast/evaluate.py`).
+- Measured Kp publication timing on the VM's hourly polls: a preliminary Kp for `[t-3h, t)` was visible at
+  every issue time, so the frozen baseline stays as it is. See "Frozen targets" below.
+- The review PDFs were removed from the repository and its history, so the commit IDs cited in the MS2
+  summary changed; the mapping is in the MS3 summary.
 
 ### 2026-11-05 (MS2)
 
@@ -63,21 +79,37 @@ The proposal's target of recall >= 0.50 at precision >= 0.40 is weaker than pers
 so those values remain only as floors and the model must also match the baseline. Logging of NOAA's
 forecast for the live comparison is not built yet.
 
+**Which baseline the targets apply to** (added 2026-12-03, rules unchanged): the 10 % and 15 % targets apply
+to the last completed interval, `[t-3h, t)`. On the VM's hourly polls from 6 to 30 Nov 2026, GFZ published a
+preliminary Kp for every interval 1.28 h after it started, so a value for `[t-3h, t)` was visible at all 191
+issue times. The baseline is therefore available live. The remaining difference is that this value is
+preliminary at `t`, while history uses the definitive one; that skew is monitored. The last published
+variant, `[t-6h, t-3h)`, is still reported next to it. For the training years, where publication times were
+never recorded, an interval counts as published 1.5 h after it starts (`config/features.yaml`).
+
 ## What runs where
 
 | Part | Where | How |
 |---|---|---|
-| TimescaleDB with all data | Infomaniak Ubuntu VM | Docker Compose |
+| TimescaleDB with all data (system of record) | Infomaniak Ubuntu VM | Docker Compose |
 | RTSW solar wind, hourly | VM | `rtsw-collector` container, which loops by itself |
-| GFZ Kp, hourly | VM | crontab entry |
+| GFZ Kp, hourly at :17 | VM | crontab entry |
+| Features, hourly at :25 | VM | crontab entry, `python -m auroracast.features` |
+| Training and evaluation | VM | manual for now, `python -m auroracast.training` |
+| MLflow runs and model registry | VM | `mlflow` database in the same Postgres, model files on the `mlflow_artifacts` volume; no server |
 | Backup of both polls | GitHub Actions into Tiger Cloud | `.github/workflows/rtsw-poller.yml` |
+| Tests on every push | GitHub Actions | `.github/workflows/tests.yml` |
+
+The VM database is the system of record. Training runs next to it on the VM, so it needs no public
+database URL. Everything except the live RTSW history can be rebuilt from public sources with the steps
+below. Tiger Cloud is only a backup of the live polls until its free tier is full.
 
 Automation currently uses a Python loop, cron and GitHub Actions instead of the Airflow setup from the
 proposal, following feedback item A4. One cron container is planned to run all pipelines, and Airflow is
 a stretch goal.
 
-The reasons for this setup and how it evolved are in [docs/DECISIONS.md](docs/DECISIONS.md). No forecasting
-model or feature pipeline exists yet.
+The reasons for this setup and how it evolved are in [docs/DECISIONS.md](docs/DECISIONS.md). Inference
+(hourly forecasts into a prediction log) and the dashboard are not built yet.
 
 ## Setup from a fresh clone
 
@@ -110,15 +142,42 @@ The Kp backfill takes about a minute. OMNI downloads one ~160 MB file per year a
 database. It keeps running if your SSH session drops. Both are safe to rerun; for OMNI, remove the old
 container first with `docker rm omni-backfill`.
 
-### 3. Poll Kp hourly
+### 3. Compute features
 
-The Kp ingest runs once and exits, so schedule it with `crontab -e`, using your project path:
+Needs the backfills from step 2. This reads the stored data and writes the `features` table, year by year:
+
+```bash
+docker compose run -d --name feat-omni rtsw-collector python -m auroracast.features --backfill omni 1998 2026
+docker logs -f feat-omni
+docker compose run --rm rtsw-collector python -m auroracast.features --backfill rtsw 2026 2026
+```
+
+### 4. Schedule Kp and features hourly
+
+Both run once and exit, so schedule them with `crontab -e`, using your project path. Features run after Kp:
 
 ```
 17 * * * * cd /path/to/auroracast && docker compose run --rm rtsw-collector python -m auroracast.ingest.kp >> /tmp/kp.log 2>&1
+25 * * * * cd /path/to/auroracast && docker compose run --rm rtsw-collector python -m auroracast.features >> /tmp/features.log 2>&1
 ```
 
-### 4. Connect to the database
+### 5. Train and evaluate
+
+```bash
+docker compose run --rm rtsw-collector python -m auroracast.training   # train, score validation, register
+docker compose run --rm rtsw-collector python -m auroracast.evaluate   # rescore the champion on validation
+```
+
+Training uses 1998-2019, validation 2020-2023 (early stopping, decision threshold, champion choice). The log
+ends with a table comparing the model with both persistence variants. A new model version becomes
+`champion` only if its validation MAE is lower than the current champion's. The test years are scored
+separately with `python -m auroracast.evaluate --test`, once per model version; another test run needs
+`--again "reason"` and is recorded in MLflow.
+
+To browse runs, open the tunnel from step 6 and run `mlflow ui` from the laptop's EDA environment with
+`--backend-store-uri postgresql+psycopg://<user>:<password>@localhost:15432/mlflow`.
+
+### 6. Connect to the database
 
 Postgres only listens on `127.0.0.1`, so from another machine use an SSH tunnel and leave it running:
 
@@ -129,7 +188,7 @@ ssh -N -L 15432:localhost:5432 <user>@<server-ip>
 The database is then at `localhost:15432`. Use the port from `docker compose port timescaledb 5432` if you
 changed `POSTGRES_HOST_PORT`. On WSL, a tunnel opened in PowerShell is not reachable from WSL.
 
-### 5. Reproduce the EDA
+### 7. Reproduce the EDA
 
 Needs the backfills from step 2. With the tunnel open, run this from the project folder. `read` waits
 silently for the database password.
@@ -141,7 +200,7 @@ read -rs PW && PYTHONPATH="$PWD/src" DATABASE_URL= POSTGRES_HOST=localhost POSTG
   .venv/bin/python -m nbconvert --to notebook --execute --inplace notebooks/01_eda.ipynb
 ```
 
-### 6. Optional: the GitHub Actions backup
+### 8. Optional: the GitHub Actions backup
 
 Add the repository secret `DATABASE_URL` with the connection URL of a hosted TimescaleDB. The workflow then
 polls RTSW and Kp into it hourly. Scheduled runs can be late, which is harmless because each run fetches the
