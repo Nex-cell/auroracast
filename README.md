@@ -118,7 +118,7 @@ You need Docker with Compose, and Python 3.12 or newer for the tests and the not
 ### 1. Configure and start
 
 ```bash
-cp .env.sample .env                    # then set real values; the variables are explained in that file
+cp .env.example .env                   # then set real values; the variables are explained in that file
 docker compose up -d --build           # starts TimescaleDB and the RTSW collector
 docker compose logs -f rtsw-collector  # expect one "fetched N rows, M new" line per feed per hour
 ```
